@@ -327,11 +327,11 @@ def test_render_html_includes_goatcounter_script():
     assert page.index(GOATCOUNTER_SCRIPT) < page.index("</head>")
 
 
-def test_privacy_page_includes_goatcounter_script():
+def test_privacy_page_discloses_goatcounter_but_is_not_counted():
     from pathlib import Path
 
     from html_export import GOATCOUNTER_SCRIPT
 
     privacy = (Path(__file__).parent.parent / "privacy.html").read_text(encoding="utf-8")
-    assert GOATCOUNTER_SCRIPT in privacy
+    assert GOATCOUNTER_SCRIPT not in privacy
     assert "GoatCounter" in privacy

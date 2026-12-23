@@ -14,7 +14,7 @@ GITHUB_URL = "https://github.com/gillesgerlo/gent-concerts-playlist"
 INSTAGRAM_URL = "https://www.instagram.com/hopeless.fanatics/"
 
 # Cookieless visitor counting (https://gentconcerts.goatcounter.com).
-# privacy.html carries the same tag by hand; a test keeps the two in step.
+# Only the city pages are counted, not privacy.html.
 GOATCOUNTER_SCRIPT = (
     '<script data-goatcounter="https://gentconcerts.goatcounter.com/count"\n'
     '        async src="//gc.zgo.at/count.js"></script>'
