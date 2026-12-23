@@ -128,3 +128,13 @@ def test_ordered_video_ids_skips_empty_ids_recorded_by_older_runs(tmp_path):
     })
 
     assert t.ordered_video_ids() == ["v1"]
+
+
+def test_remove_drops_the_entry_for_a_concert(tmp_path):
+    tracker = _tracker(tmp_path, {
+        "Snuffel Hostel|2027-01-21|Hopeless Fantatics": ["a"],
+        "Snuffel Hostel|2027-01-21|Hopeless Fanatics": ["b"],
+    })
+    tracker.remove("Snuffel Hostel", "2027-01-21", "Hopeless Fantatics")
+    tracker.remove("Snuffel Hostel", "2027-01-21", "Not Tracked")
+    assert tracker.data == {"Snuffel Hostel|2027-01-21|Hopeless Fanatics": ["b"]}

@@ -147,3 +147,97 @@ def test_append_row_after_auto_upgrade_adds_new_row_to_upgraded_csv(tmp_path):
     new_row = next(row for row in rows if row["Band"] == "FROZE")
     assert new_row["Genre"] == "Rock"
     assert new_row["Event Description"] == "A great show."
+
+
+SNUFFEL_LINK = "https://snuffel.be/events/hopeless-fantastics/"
+
+
+def _write_rows(path, rows):
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(csv_store.CSV_HEADER)
+        for venue, day, band, link in rows:
+            writer.writerow([venue, day, band, "", "", link])
+
+
+def _bands(path):
+    with path.open(newline="", encoding="utf-8") as f:
+        return [row["Band"] for row in csv.DictReader(f)]
+
+
+def test_drop_renamed_removes_rows_for_the_same_event_under_an_older_title(tmp_path):
+    path = tmp_path / "concerts.csv"
+    _write_rows(path, [
+        ("Snuffel Hostel", "2027-01-21", "Hopeless Fantastics", SNUFFEL_LINK),
+        ("Snuffel Hostel", "2027-01-21", "Hopeless Fantatics", SNUFFEL_LINK),
+        ("Snuffel Hostel", "2027-01-21", "Hopeless Fanatics", SNUFFEL_LINK),
+    ])
+    store = CsvStore(path)
+    scraped = [_concert(
+        venue="Snuffel Hostel", date=date(2027, 1, 21),
+        band="Hopeless Fanatics", ticket_link=SNUFFEL_LINK,
+    )]
+
+    removed = store.drop_renamed(scraped)
+
+    assert _bands(path) == ["Hopeless Fanatics"]
+    assert removed == [
+        ("Snuffel Hostel", "2027-01-21", "Hopeless Fantastics"),
+        ("Snuffel Hostel", "2027-01-21", "Hopeless Fantatics"),
+    ]
+    assert not store.is_known("Snuffel Hostel", date(2027, 1, 21), "Hopeless Fantastics")
+    assert store.is_known("Snuffel Hostel", date(2027, 1, 21), "Hopeless Fanatics")
+
+
+def test_drop_renamed_makes_a_retitled_event_new_again(tmp_path):
+    path = tmp_path / "concerts.csv"
+    _write_rows(path, [("Cactus", "2026-12-07", "The Tubs", "https://cactus/tubs")])
+    store = CsvStore(path)
+    scraped = [_concert(
+        venue="Cactus", date=date(2026, 12, 7),
+        band="The Tubs + Stoop Kid", ticket_link="https://cactus/tubs",
+    )]
+
+    store.drop_renamed(scraped)
+
+    assert _bands(path) == []
+    assert not store.is_known("Cactus", date(2026, 12, 7), "The Tubs + Stoop Kid")
+
+
+def test_drop_renamed_ignores_a_link_the_venue_shares_between_shows(tmp_path):
+    path = tmp_path / "concerts.csv"
+    generic = "https://www.hotclub.gent/programma.php"
+    _write_rows(path, [("Hot Club Gent", "2026-10-01", "HOT CATS DE GAND", generic)])
+    store = CsvStore(path)
+    scraped = [
+        _concert(venue="Hot Club Gent", date=date(2026, 10, 1), band="OLIVIER QUARTET", ticket_link=generic),
+        _concert(venue="Hot Club Gent", date=date(2026, 10, 2), band="Other", ticket_link=generic),
+    ]
+
+    assert store.drop_renamed(scraped) == []
+    assert _bands(path) == ["HOT CATS DE GAND"]
+
+
+def test_drop_renamed_keeps_rows_on_other_dates_and_without_a_link(tmp_path):
+    path = tmp_path / "concerts.csv"
+    _write_rows(path, [
+        ("Cactus", "2026-12-08", "The Tubs", "https://cactus/tubs"),
+        ("Cactus", "2026-12-07", "Someone", ""),
+    ])
+    store = CsvStore(path)
+    scraped = [
+        _concert(venue="Cactus", date=date(2026, 12, 7), band="The Tubs + Stoop Kid", ticket_link="https://cactus/tubs"),
+        _concert(venue="Cactus", date=date(2026, 12, 7), band="Other", ticket_link=""),
+    ]
+
+    assert store.drop_renamed(scraped) == []
+    assert _bands(path) == ["The Tubs", "Someone"]
+
+
+def test_drop_renamed_treats_punctuation_variants_as_the_same_title(tmp_path):
+    path = tmp_path / "concerts.csv"
+    _write_rows(path, [("Cactus", "2026-12-07", "Guns N’ Roses", "https://cactus/gnr")])
+    store = CsvStore(path)
+    scraped = [_concert(venue="Cactus", date=date(2026, 12, 7), band="Guns N' Roses", ticket_link="https://cactus/gnr")]
+
+    assert store.drop_renamed(scraped) == []

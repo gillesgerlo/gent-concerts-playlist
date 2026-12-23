@@ -967,3 +967,36 @@ def test_publish_stages_a_removed_story_and_tolerates_a_never_committed_one(
     assert run("show", "--name-status", "--format=", "HEAD").stdout.decode().split() == [
         "D", "gone.png", "M", "kept.png",
     ]
+
+
+def test_run_replaces_a_retitled_event_instead_of_adding_a_duplicate(monkeypatch, tmp_path):
+    # A venue fixing a typo in a title used to add a second row (and a second
+    # set of playlist tracks) for the same event, because dedup keys on the
+    # band name. The event's own ticket link ties the old and new titles together.
+    import json
+
+    _stub_env_and_auth(monkeypatch)
+    _run_with_frozen_today(monkeypatch, date(2027, 1, 1))
+    link = "https://snuffel.be/events/hopeless-fantastics/"
+    (tmp_path / "concerts.csv").write_text(
+        "Venue,Date,Band,Genre,Event Description,Ticket/Event Link\n"
+        f"Snuffel Hostel,2027-01-21,Hopeless Fantastics,,,{link}\n"
+    )
+    (tmp_path / "playlist_tracks.json").write_text(json.dumps({
+        "Snuffel Hostel|2027-01-21|Hopeless Fantastics": ["wrong-artist"],
+    }))
+    concerts = [Concert(venue="Snuffel Hostel", date=date(2027, 1, 21),
+                        band="Hopeless Fanatics", description="", ticket_link=link)]
+    city = _fake_city(tmp_path, [("Snuffel Hostel", _FakeScraper(concerts))])
+    monkeypatch.setattr(main, "search_artist", lambda band: {"browseId": "UC1", "artist": band})
+    monkeypatch.setattr(main, "get_artist_info", lambda channel_id, track_limit=2: ([{"videoId": "hf1"}], None))
+    monkeypatch.setattr(main, "genre_for_artist", lambda band: "Indie Rock")
+
+    main.run(city, "PL1")
+
+    rows = (tmp_path / "concerts.csv").read_text().strip().splitlines()[1:]
+    assert len(rows) == 1
+    assert rows[0].split(",")[2:4] == ["Hopeless Fanatics", "Indie Rock"]
+    assert json.loads((tmp_path / "playlist_tracks.json").read_text()) == {
+        "Snuffel Hostel|2027-01-21|Hopeless Fanatics": ["hf1"],
+    }

@@ -144,6 +144,14 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
         except Exception as exc:  # noqa: BLE001 - a single venue must never abort the run
             scrape_failures.append(f"{type(scraper).__name__}: {exc}")
 
+    # Before the new-concert check: a retitled event's old row would
+    # otherwise stay next to the new title as a duplicate.
+    renamed = store.drop_renamed(all_concerts)
+    for venue, event_date, band in renamed:
+        tracker.remove(venue, event_date, band)
+    if renamed:
+        print(f"Retitled by the venue, old rows replaced: {', '.join(b for _, _, b in renamed)}")
+
     upcoming = filter_upcoming(all_concerts, config.WINDOW_DAYS, today)
     new_concerts = filter_new(upcoming, store)
     print(f"Found {len(upcoming)} concerts, {len(new_concerts)} new.")

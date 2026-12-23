@@ -1,4 +1,5 @@
 import csv
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -65,6 +66,47 @@ class CsvStore:
 
     def is_known(self, venue: str, event_date: date, band: str) -> bool:
         return self._dedup_key(venue, event_date.isoformat(), band) in self._known
+
+    def drop_renamed(self, scraped: list[Concert]) -> list[tuple[str, str, str]]:
+        """Drop rows for an event the venue has since retitled.
+
+        Dedup keys on the band name, so a venue fixing a typo or adding a
+        support act ("The Tubs" -> "The Tubs + Stoop Kid") made the same event
+        look new and it was listed twice. A ticket link the venue uses for
+        only one scraped show identifies that event: any stored row with the
+        same venue, date and link but another title is stale and is removed,
+        so the current title gets recorded (and looked up) afresh.
+
+        Links shared between shows (a venue's generic agenda page) are
+        skipped. Returns the removed (venue, date, band) triples.
+        """
+        link_counts = Counter(
+            (normalize_for_dedup(c.venue), c.ticket_link) for c in scraped if c.ticket_link
+        )
+        current: dict[tuple[str, str, str], set[str]] = {}
+        for c in scraped:
+            venue = normalize_for_dedup(c.venue)
+            if c.ticket_link and link_counts[(venue, c.ticket_link)] == 1:
+                key = (venue, c.date.isoformat(), c.ticket_link)
+                current.setdefault(key, set()).add(normalize_for_dedup(c.band))
+        if not current or not self.path.exists():
+            return []
+
+        with self.path.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        kept: list[dict] = []
+        removed: list[tuple[str, str, str]] = []
+        for row in rows:
+            key = (normalize_for_dedup(row["Venue"]), row["Date"], row.get("Ticket/Event Link") or "")
+            titles = current.get(key)
+            if titles is not None and normalize_for_dedup(row["Band"]) not in titles:
+                removed.append((row["Venue"], row["Date"], row["Band"]))
+            else:
+                kept.append(row)
+        if removed:
+            self._rewrite_with_current_header(kept)
+            self._known = {self._dedup_key(r["Venue"], r["Date"], r["Band"]) for r in kept}
+        return removed
 
     def append_row(
         self,

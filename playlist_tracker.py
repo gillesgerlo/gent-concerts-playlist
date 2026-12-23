@@ -52,6 +52,10 @@ class PlaylistTracker:
         key = self._make_key(venue, date, band)
         self.data[key] = video_ids
 
+    def remove(self, venue: str, date: str, band: str) -> None:
+        """Forget a concert's tracks (e.g. it was retitled); no-op if untracked."""
+        self.data.pop(self._make_key(venue, date, band), None)
+
     def prune_past(self, today: date) -> None:
         """Drop entries for concerts whose date has already passed.
 
