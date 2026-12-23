@@ -32,7 +32,7 @@ from youtube_data_client import SCOPE, TOKEN_URL  # noqa: E402
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 ENV_PATH = Path(".env")
 SECRETS_COMMAND = (
-    'for k in LASTFM_API_KEY YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN; do grep "^$k=" .env | cut -d= -f2- | tr -d "\'\\"" | gh secret set "$k"; done'
+    'for k in YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN; do grep "^$k=" .env | cut -d= -f2- | tr -d "\'\\"" | gh secret set "$k"; done'
 )
 
 

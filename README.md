@@ -2,7 +2,7 @@
 
 CLI, run daily by GitHub Actions or by hand: for each configured city (Gent and Brugge) it scrapes
 that city's venues for concerts in the next 91 days, and for each new one looks
-up the artist's genre on Last.fm and the event's description on the venue's own
+up the artist's genre on Deezer and the event's description on the venue's own
 ticket page, records the artist's top 2 YouTube Music tracks, and logs a row to
 `data/<city>/concerts.csv`. Every run then **syncs that city's
 `Upcoming Concerts <City>` YouTube Music playlist to exactly** the recorded
@@ -22,7 +22,7 @@ Requires Python 3.10+ (the code uses `X | None` union-type syntax).
 - `python main.py` runs every configured city.
 - `python main.py gent` / `python main.py brugge` runs just that one.
 - `python main.py --dry-run` (or `python main.py <city> --dry-run`) is a full
-  local run that touches nothing off your machine. Scraping, the Last.fm /
+  local run that touches nothing off your machine. Scraping, the Deezer /
   YouTube Music lookups, the `concerts.csv` write, `playlist_tracks.json` and
   HTML regeneration all still happen; the playlist remove/re-add is only
   previewed (it prints what it would do), and the git commit/push to GitHub
@@ -57,9 +57,7 @@ which the maintainer considers unfixable — and its cookie auth expires.)
 
 1. `python3 -m venv .venv && source .venv/bin/activate`
 2. `pip install -r requirements.txt`
-3. Register a free Last.fm API account at https://www.last.fm/api/account/create
-   and note the API key.
-4. Create the YouTube OAuth client (one time), at https://console.cloud.google.com:
+3. Create the YouTube OAuth client (one time), at https://console.cloud.google.com:
    1. Create a project, then **APIs & Services → Library → YouTube Data API v3 → Enable**.
    2. **OAuth consent screen**: External, add yourself as a test user, add the
       `https://www.googleapis.com/auth/youtube` scope, then **Publish app**
@@ -68,15 +66,15 @@ which the maintainer considers unfixable — and its cookie auth expires.)
       expires refresh tokens after 7 days there.*
    3. **Credentials → Create credentials → OAuth client ID → Desktop app.**
       Note the client ID and secret.
-5. `cp .env.example .env` and fill in `LASTFM_API_KEY`, `YOUTUBE_CLIENT_ID`
-   and `YOUTUBE_CLIENT_SECRET`.
-6. `python scripts/youtube_oauth_login.py` — sign in with the account (or
+4. `cp .env.example .env` and fill in `YOUTUBE_CLIENT_ID` and
+   `YOUTUBE_CLIENT_SECRET`.
+5. `python scripts/youtube_oauth_login.py` — sign in with the account (or
    pick the channel) that owns the `Upcoming Concerts <City>` playlists. It
    writes `YOUTUBE_REFRESH_TOKEN` to `.env`.
-7. `python main.py`
+6. `python main.py`
 
 If a run ever says `YouTube authentication failed` (token revoked, password
-change), repeat step 6, then re-run the `gh secret set` loop below for the scheduled run.
+change), repeat step 5, then re-run the `gh secret set` loop below for the scheduled run.
 
 ### Quota
 
@@ -95,7 +93,7 @@ the `data/<city>/` state (CSV + playlist tracker), which is why those files
 are tracked in git. One-time setup, after step 6 above:
 
 ```
-for k in LASTFM_API_KEY YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN; do grep "^$k=" .env | cut -d= -f2- | tr -d "'\"" | gh secret set "$k"; done
+for k in YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET YOUTUBE_REFRESH_TOKEN; do grep "^$k=" .env | cut -d= -f2- | tr -d "'\"" | gh secret set "$k"; done
 ```
 
 Local runs keep working: they `git pull --rebase` before pushing, so a local
@@ -132,7 +130,7 @@ Then:
 python main.py gent --dry-run
 ```
 
-This scrapes for real and does the read-only Last.fm / YouTube Music lookups,
+This scrapes for real and does the read-only Deezer / YouTube Music lookups,
 writes this worktree's own `concerts.csv` / `playlist_tracks.json` / HTML, and
 previews the playlist rebuild. It does **not** modify the YouTube Music
 playlist, commit, push, or open a browser tab.

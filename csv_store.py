@@ -1,5 +1,7 @@
 import csv
+import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -21,6 +23,30 @@ def _is_legacy_prefix_header(header: list[str]) -> bool:
     if header == legacy_9_col:
         return True
     return bool(header) and header != CSV_HEADER and header == CSV_HEADER[: len(header)]
+
+
+# A shorter title still counts as the same event when it's at least this long
+# once compacted, so "Mo" can't swallow every "Mo..." act on the same night.
+_MIN_OVERLAP_LEN = 4
+
+# Consecutive lookup errors after which fill_genres stops calling the service
+# for the rest of the run (it's down or refusing us; retrying every row is
+# pointless and slow).
+_MAX_CONSECUTIVE_ERRORS = 3
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.casefold())
+
+
+def _same_title(a: str, b: str) -> bool:
+    """True when two titles name the same event, allowing for one source's
+    extra subtitle ("De Mens - Late Night" vs "De Mens")."""
+    a, b = _compact(a), _compact(b)
+    if a == b:
+        return True
+    shorter, longer = sorted((a, b), key=len)
+    return len(shorter) >= _MIN_OVERLAP_LEN and shorter in longer
 
 
 class CsvStore:
@@ -65,7 +91,60 @@ class CsvStore:
                 writer.writerow([row.get(col) or "" for col in CSV_HEADER])
 
     def is_known(self, venue: str, event_date: date, band: str) -> bool:
-        return self._dedup_key(venue, event_date.isoformat(), band) in self._known
+        venue_key, date_key, band_key = self._dedup_key(venue, event_date.isoformat(), band)
+        if (venue_key, date_key, band_key) in self._known:
+            return True
+        # Two sources can title the same show differently (a venue site's "De
+        # Mens" vs UiTinVlaanderen's "De Mens - Late Night"): same venue and
+        # date plus one title containing the other is the same event.
+        return any(
+            v == venue_key and d == date_key and _same_title(b, band_key)
+            for v, d, b in self._known
+        )
+
+    def fill_genres(
+        self,
+        lookup: Callable[[str], "str | None"],
+        should_fill: Callable[[dict], bool],
+    ) -> tuple[int, int, list[str]]:
+        """Look up and store the genre of every row `should_fill` selects.
+
+        Rewrites the file once at the end. Each band is looked up once per
+        call. After a few consecutive lookup errors the rest is skipped.
+        Returns (rows looked up, rows whose genre changed, error messages).
+        """
+        if not self.path.exists():
+            return 0, 0, []
+        with self.path.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+
+        cache: dict[str, str] = {}
+        errors: list[str] = []
+        consecutive_errors = 0
+        looked_up = changed = 0
+        for row in rows:
+            if not should_fill(row):
+                continue
+            band = row["Band"]
+            if band not in cache:
+                if consecutive_errors >= _MAX_CONSECUTIVE_ERRORS:
+                    break
+                try:
+                    cache[band] = lookup(band) or ""
+                    consecutive_errors = 0
+                except Exception as exc:  # noqa: BLE001 - one artist's failure must never abort the rest
+                    errors.append(f"{band} (genre): {exc}")
+                    consecutive_errors += 1
+                    continue
+            looked_up += 1
+            if row.get("Genre", "") != cache[band]:
+                row["Genre"] = cache[band]
+                changed += 1
+        if consecutive_errors >= _MAX_CONSECUTIVE_ERRORS:
+            errors.append(f"stopped genre lookups after {_MAX_CONSECUTIVE_ERRORS} errors in a row")
+        if changed:
+            self._rewrite_with_current_header(rows)
+        return looked_up, changed, errors
 
     def drop_renamed(self, scraped: list[Concert]) -> list[tuple[str, str, str]]:
         """Drop rows for an event the venue has since retitled.

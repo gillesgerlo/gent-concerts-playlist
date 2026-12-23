@@ -2,7 +2,6 @@ from scrapers.base import Scraper
 from scrapers.uit import VENUE as UIT_VENUE, UitScraper
 
 from .bar_lume import VENUE as BAR_LUME_VENUE, BarLumeScraper
-from .charlatan import VENUE as CHARLATAN_VENUE, CharlatanScraper
 from .chinastraat import (
     BAR_BRICOLAGE_VENUE,
     VENUE as CHINASTRAAT_VENUE,
@@ -15,17 +14,20 @@ from .missy_sippy import VENUE as MISSY_SIPPY_VENUE, MissySippyScraper
 from .ringo import VENUE as RINGO_VENUE, RingoScraper
 from .trefpunt import VENUE as TREFPUNT_VENUE, TrefpuntScraper
 from .vierde_zaal import VENUE as VIERDE_ZAAL_VENUE, VierdeZaalScraper
-from .viernulvier import VENUE as VIERNULVIER_VENUE, ViernulvierScraper
+from .uit_venues import gent_uit_venue
 from .vieze_gasten import VENUE as VIEZE_GASTEN_VENUE, ViezeGastenScraper
 from .wintercircus import VENUE as WINTERCIRCUS_VENUE, WintercircusScraper
 
 GENT_NIS_CODE = "nis-44021"
 
+# No dedicated scraper for VIERNULVIER or Charlatan: both sites block scripted
+# requests (see uit_venues.py), so their shows come from the UiT catch-all.
+# charlatan.py stays in place, unregistered, in case the venue gives us access
+# to its listings again.
+
 _DEDICATED: list[tuple[str, Scraper]] = [
     (MISSY_SIPPY_VENUE, MissySippyScraper()),
-    (VIERNULVIER_VENUE, ViernulvierScraper()),
     (WINTERCIRCUS_VENUE, WintercircusScraper()),
-    (CHARLATAN_VENUE, CharlatanScraper()),
     (TREFPUNT_VENUE, TrefpuntScraper()),
     (RINGO_VENUE, RingoScraper()),
     (BAR_LUME_VENUE, BarLumeScraper()),
@@ -47,5 +49,5 @@ KNOWN_VENUE_NAMES: tuple[str, ...] = tuple(name for name, _ in _DEDICATED) + (
 )
 
 SCRAPERS: list[tuple[str, Scraper]] = _DEDICATED + [
-    (UIT_VENUE, UitScraper(GENT_NIS_CODE, KNOWN_VENUE_NAMES)),
+    (UIT_VENUE, UitScraper(GENT_NIS_CODE, KNOWN_VENUE_NAMES, venue_override=gent_uit_venue)),
 ]

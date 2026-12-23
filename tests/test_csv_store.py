@@ -241,3 +241,56 @@ def test_drop_renamed_treats_punctuation_variants_as_the_same_title(tmp_path):
     scraped = [_concert(venue="Cactus", date=date(2026, 12, 7), band="Guns N' Roses", ticket_link="https://cactus/gnr")]
 
     assert store.drop_renamed(scraped) == []
+
+
+def test_is_known_matches_the_same_event_titled_with_an_extra_subtitle(tmp_path):
+    # VIERNULVIER's own site said "De Mens"; UiTinVlaanderen says "De Mens -
+    # Late Night". Same venue, same date: the same show, not a new one.
+    store = CsvStore(tmp_path / "concerts.csv")
+    store.append_row(_concert(venue="VIERNULVIER", date=date(2027, 1, 15), band="De Mens"))
+
+    assert store.is_known("VIERNULVIER", date(2027, 1, 15), "De Mens - Late Night")
+    assert store.is_known("VIERNULVIER", date(2027, 1, 15), "the tallest man on earth") is False
+    assert store.is_known("VIERNULVIER", date(2027, 1, 16), "De Mens - Late Night") is False
+    assert store.is_known("Ringo", date(2027, 1, 15), "De Mens - Late Night") is False
+
+
+def test_is_known_needs_more_than_a_tiny_overlap(tmp_path):
+    store = CsvStore(tmp_path / "concerts.csv")
+    store.append_row(_concert(venue="Ringo", date=date(2027, 1, 15), band="Mo"))
+
+    assert store.is_known("Ringo", date(2027, 1, 15), "Mono") is False
+
+
+def test_fill_genres_updates_selected_rows_and_looks_each_band_up_once(tmp_path):
+    store = CsvStore(tmp_path / "concerts.csv")
+    store.append_row(_concert(venue="A", date=date(2027, 1, 1), band="Band"))
+    store.append_row(_concert(venue="B", date=date(2027, 1, 2), band="Band"))
+    store.append_row(_concert(venue="C", date=date(2027, 1, 3), band="Other"), genre="Jazz")
+    calls = []
+
+    looked_up, changed, errors = store.fill_genres(
+        lambda band: calls.append(band) or "Rock", lambda row: not row["Genre"]
+    )
+
+    assert (looked_up, changed, errors) == (2, 2, [])
+    assert calls == ["Band"]
+    with (tmp_path / "concerts.csv").open(encoding="utf-8") as f:
+        assert [r["Genre"] for r in csv.DictReader(f)] == ["Rock", "Rock", "Jazz"]
+
+
+def test_fill_genres_stops_after_repeated_errors(tmp_path):
+    store = CsvStore(tmp_path / "concerts.csv")
+    for i in range(6):
+        store.append_row(_concert(venue="A", date=date(2027, 1, 1), band=f"Band {i}"))
+    calls = []
+
+    def _down(band):
+        calls.append(band)
+        raise RuntimeError("Deezer HTTP 503")
+
+    looked_up, changed, errors = store.fill_genres(_down, lambda row: True)
+
+    assert len(calls) == 3
+    assert (looked_up, changed) == (0, 0)
+    assert errors[-1].startswith("stopped genre lookups")

@@ -191,28 +191,14 @@ def _run_with_frozen_today(monkeypatch, today):
 
 
 def _stub_env_and_auth(monkeypatch):
-    monkeypatch.setenv("LASTFM_API_KEY", "key")
     monkeypatch.setattr(main, "load_dotenv", lambda: None)
     monkeypatch.setattr(main, "load_client", lambda: None)
     monkeypatch.setattr(main, "authenticate", lambda: None)
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(main, "set_api_key", lambda api_key: None)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setattr(main, "get_or_create_playlist", lambda title: "PL1")
     monkeypatch.setattr(main, "rebuild_playlist", lambda playlist_id, ordered_video_ids, dry_run=False: None)
     monkeypatch.setattr(main, "fetch_description", lambda url: None)
-
-
-def test_run_exits_cleanly_when_credentials_are_missing(monkeypatch, capsys):
-    monkeypatch.delenv("LASTFM_API_KEY", raising=False)
-    monkeypatch.setattr(main, "load_dotenv", lambda: None)
-
-    with pytest.raises(SystemExit) as exc_info:
-        main.main([])
-
-    assert exc_info.value.code == 1
-    out = capsys.readouterr().out
-    assert "LASTFM_API_KEY" in out
-    assert ".env" in out
 
 
 def test_run_exits_cleanly_when_youtube_auth_fails(monkeypatch, capsys, tmp_path):
@@ -543,7 +529,7 @@ def test_run_leaves_columns_blank_when_no_genre_or_description_found(monkeypatch
     assert row[4] == ""
 
     out = capsys.readouterr().out
-    assert "No genre found for: Empty Band" in out
+    assert "Genres looked up: 1, found: 0" in out
     assert "No description found for: Empty Band" in out
 
 
@@ -1000,3 +986,58 @@ def test_run_replaces_a_retitled_event_instead_of_adding_a_duplicate(monkeypatch
     assert json.loads((tmp_path / "playlist_tracks.json").read_text()) == {
         "Snuffel Hostel|2027-01-21|Hopeless Fanatics": ["hf1"],
     }
+
+
+def test_run_fills_a_missing_genre_on_an_older_upcoming_row(monkeypatch, tmp_path):
+    # A genre lookup that failed (or found nothing) on an earlier day is
+    # retried each run while the concert is still upcoming; past rows and
+    # rows that already have a genre are left alone.
+    _stub_env_and_auth(monkeypatch)
+    monkeypatch.setattr(main.config, "WINDOW_DAYS", 30)
+    _run_with_frozen_today(monkeypatch, date(2026, 8, 13))
+    (tmp_path / "concerts.csv").write_text(
+        "Venue,Date,Band,Genre,Event Description,Ticket/Event Link\n"
+        "Ringo,2026-08-01,Past Band,,,http://p\n"
+        "Ringo,2026-08-20,Blank Band,,,http://b\n"
+        "Ringo,2026-08-21,Known Band,Jazz,,http://k\n",
+        encoding="utf-8",
+    )
+    city = _fake_city(tmp_path, [("Ringo", _FakeScraper([]))])
+    looked_up = []
+    monkeypatch.setattr(main, "genre_for_artist", lambda band: looked_up.append(band) or "Rock")
+
+    main.run(city, "PL1")
+
+    assert looked_up == ["Blank Band"]
+    rows = (tmp_path / "concerts.csv").read_text(encoding="utf-8").splitlines()
+    assert "Ringo,2026-08-20,Blank Band,Rock,,http://b" in rows
+    assert "Ringo,2026-08-01,Past Band,,,http://p" in rows
+    assert "Ringo,2026-08-21,Known Band,Jazz,,http://k" in rows
+
+
+def test_run_raises_a_github_warning_for_scrape_and_genre_failures(monkeypatch, tmp_path, capsys):
+    _stub_env_and_auth(monkeypatch)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(main.config, "WINDOW_DAYS", 30)
+    _run_with_frozen_today(monkeypatch, date(2026, 8, 13))
+
+    class _Broken:
+        def scrape(self):
+            raise RuntimeError("403 Client Error: Forbidden")
+
+    concerts = [Concert(venue="Ringo", date=date(2026, 8, 20), band="Some Band",
+                        description="", ticket_link="http://x")]
+    city = _fake_city(tmp_path, [("Ringo", _FakeScraper(concerts)), ("Broken", _Broken())])
+    monkeypatch.setattr(main, "search_artist", lambda band: None)
+
+    def _down(band):
+        raise RuntimeError("Deezer HTTP 503")
+
+    monkeypatch.setattr(main, "genre_for_artist", _down)
+
+    main.run(city, "PL1")
+
+    out = capsys.readouterr().out
+    warnings = [line for line in out.splitlines() if line.startswith("::warning::")]
+    assert any("venue scrape failures" in w and "403" in w for w in warnings)
+    assert any("genre lookups failed" in w and "Deezer HTTP 503" in w for w in warnings)

@@ -15,7 +15,7 @@ from event_description import fetch_description, truncate_at_word_boundary
 from filtering import filter_new, filter_upcoming
 from generate_story import write_daily_story
 from html_export import write_html
-from lastfm_client import genre_for_artist, set_api_key
+from deezer_client import genre_for_artist
 from cities import CITIES, City
 from scrapers.base import Concert
 from ytmusic_client import get_artist_info, load_client, search_artist
@@ -55,7 +55,7 @@ def _search_query(band: str) -> str:
     # (e.g. Charlatan, VIERNULVIER) join co-billed acts with "/" or "+", and
     # others (e.g. Ringo, Missy Sippy) append "(City, Country)"/"(US)" origin
     # tags. All of this is useful in the displayed band name but makes YT
-    # Music/Last.fm artist search return zero results, so strip it for
+    # Music/Deezer artist search return zero results, so strip it for
     # search only, keeping just the first act.
     #
     # VIERNULVIER also runs "ARTIST x 'Film Title'" screening/AV events,
@@ -89,6 +89,16 @@ def _lookup_artist_info(band: str) -> list[str]:
 
 def _lookup_genre(band: str) -> str | None:
     return genre_for_artist(_search_query(band))
+
+
+def _warn(message: str) -> None:
+    """Print a warning; under GitHub Actions also raise it as an annotation,
+    so a failing venue or lookup service shows on the run page instead of
+    only in the log of an otherwise green run."""
+    print(f"Warning: {message}")
+    if os.environ.get("GITHUB_ACTIONS"):
+        flat = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning::{flat}")
 
 
 def _lookup_event_description(concert: Concert) -> str | None:
@@ -158,7 +168,6 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
 
     rows_written = 0
     no_track_match: list[str] = []
-    no_genre_match: list[str] = []
     no_description_match: list[str] = []
     lookup_errors: list[str] = []
     excluded_cover: list[str] = []
@@ -184,14 +193,6 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
 
         detection_text = f"{concert.description} {event_description_value or ''}"
 
-        genre: str | None = None
-        genre_errored = False
-        try:
-            genre = _lookup_genre(concert.band)
-        except Exception as exc:  # noqa: BLE001 - one artist's failure must never abort the run
-            lookup_errors.append(f"{concert.band} (genre): {exc}")
-            genre_errored = True
-
         is_party_event = is_party(concert.band, detection_text)
 
         track_ids: list[str] = []
@@ -212,16 +213,21 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
         elif not tracks_errored:
             no_track_match.append(concert.band)
 
-        if not genre and not genre_errored:
-            no_genre_match.append(concert.band)
-
         if not event_description_value and not description_errored:
             no_description_match.append(concert.band)
 
-        store.append_row(
-            concert, genre=genre or "", event_description=event_description_value or ""
-        )
+        # Genre is filled in below, together with older rows still missing one.
+        store.append_row(concert, event_description=event_description_value or "")
         rows_written += 1
+
+    # Every upcoming row without a genre, new or not, gets a (cheap) Deezer
+    # lookup each run: a failed lookup heals itself the next day, and an act
+    # that's new on Deezer gets its genre once it shows up there.
+    genres_checked, genres_filled, genre_errors = store.fill_genres(
+        _lookup_genre,
+        lambda row: row["Date"] >= today.isoformat() and not row.get("Genre"),
+    )
+    lookup_errors.extend(genre_errors)
 
     if tracker.load_failed:
         # A corrupt/unreadable tracker file loaded as {}. Rebuilding from
@@ -256,8 +262,7 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
     print(f"Tracks in rebuilt playlist: {len(ordered_video_ids)}")
     if no_track_match:
         print(f"No YouTube Music match for: {', '.join(no_track_match)}")
-    if no_genre_match:
-        print(f"No genre found for: {', '.join(no_genre_match)}")
+    print(f"Genres looked up: {genres_checked}, found: {genres_filled}")
     if no_description_match:
         print(f"No description found for: {', '.join(no_description_match)}")
     if excluded_cover:
@@ -266,8 +271,10 @@ def run(city: City, playlist_id: str, dry_run: bool = False) -> None:
         print(f"Party/DJ set, no track lookup: {', '.join(excluded_party)}")
     if lookup_errors:
         print(f"Lookup errors: {'; '.join(lookup_errors)}")
+    if genre_errors:
+        _warn(f"{city.display_name}: genre lookups failed: {'; '.join(genre_errors[-3:])}")
     if scrape_failures:
-        print(f"Venue scrape failures: {'; '.join(scrape_failures)}")
+        _warn(f"{city.display_name}: venue scrape failures: {'; '.join(scrape_failures)}")
 
 
 def _select_cities(argv: list[str]) -> list[City]:
@@ -303,12 +310,6 @@ def _run_all(selected: list[City], dry_run: bool = False) -> list[City]:
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     load_dotenv()
-    try:
-        lastfm_api_key = os.environ["LASTFM_API_KEY"]
-    except KeyError:
-        print("Missing LASTFM_API_KEY — copy .env.example to .env and fill in your credentials.")
-        sys.exit(1)
-    set_api_key(lastfm_api_key)
 
     dry_run = "--dry-run" in argv
     argv = [arg for arg in argv if arg != "--dry-run"]
