@@ -13,6 +13,13 @@ COLUMNS = [
 GITHUB_URL = "https://github.com/gillesgerlo/gent-concerts-playlist"
 INSTAGRAM_URL = "https://www.instagram.com/hopeless.fanatics/"
 
+# Cookieless visitor counting (https://gentconcerts.goatcounter.com).
+# privacy.html carries the same tag by hand; a test keeps the two in step.
+GOATCOUNTER_SCRIPT = (
+    '<script data-goatcounter="https://gentconcerts.goatcounter.com/count"\n'
+    '        async src="//gc.zgo.at/count.js"></script>'
+)
+
 _OPEN_PROPS_PATH = Path(__file__).parent / "assets" / "open-props.min.css"
 try:
     _OPEN_PROPS_CSS = _OPEN_PROPS_PATH.read_text(encoding="utf-8")
@@ -280,6 +287,7 @@ def render_html(
     .row__actions {{ justify-content: flex-start; }}
   }}
 </style>
+{GOATCOUNTER_SCRIPT}
 </head>
 <body>
 <div class="page">

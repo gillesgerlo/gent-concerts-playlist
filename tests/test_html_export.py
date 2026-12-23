@@ -317,3 +317,21 @@ def test_render_html_emits_a_hidden_empty_fallback_when_rows_exist():
 def test_render_html_links_the_privacy_policy():
     # Google's OAuth consent screen requires the homepage to link its privacy policy.
     assert '<a href="privacy.html">privacy policy</a>' in render_html([], "Gent")
+
+
+def test_render_html_includes_goatcounter_script():
+    from html_export import GOATCOUNTER_SCRIPT
+
+    page = render_html([], "Gent")
+    assert GOATCOUNTER_SCRIPT in page
+    assert page.index(GOATCOUNTER_SCRIPT) < page.index("</head>")
+
+
+def test_privacy_page_includes_goatcounter_script():
+    from pathlib import Path
+
+    from html_export import GOATCOUNTER_SCRIPT
+
+    privacy = (Path(__file__).parent.parent / "privacy.html").read_text(encoding="utf-8")
+    assert GOATCOUNTER_SCRIPT in privacy
+    assert "GoatCounter" in privacy
